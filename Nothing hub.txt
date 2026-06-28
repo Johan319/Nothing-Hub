@@ -1,0 +1,1070 @@
+-- BLOBMAN SCRIPT WITH RAYFIELD UI
+-- Extracted and organized from Aloe Hub
+
+-- Services
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+-- Variables
+local r71 = false  -- Grab loop status
+local r72 = false  -- Auto kill loop status
+local r90 = false  -- Blobman kill player toggle
+local r92 = false  -- All kill loop toggle
+local r97 = false  -- Kill tornado toggle
+local r70 = ""     -- Selected target name
+local r99 = 0      -- BlackHole counter
+local r100 = {}    -- BlackHole tracked objects
+local r101 = false -- Kick all status
+local r102 = nil   -- Selected target player
+local r103 = "circle" -- Shape type
+local r104 = 25    -- Circle radius
+local r105 = 15    -- Double circle inner radius
+local r106 = 35    -- Double circle outer radius
+local r107 = 10    -- Spiral inner radius
+local r108 = 100   -- Height
+local r109 = 40    -- Spiral outer radius
+local r110 = 100   -- Spawn height
+local tornadoPart = nil
+
+-- ============================================
+-- CORE BLOBMAN FUNCTIONS
+-- ============================================
+
+-- Get HumanoidRootPart of local player
+local function GetLocalHRP()
+    local char = LocalPlayer.Character
+    if char then
+        return char:FindFirstChild("HumanoidRootPart")
+    end
+    return nil
+end
+
+-- Get current Blobman (if riding one)
+local function GetCurrentBlobman()
+    for _, obj in pairs(Workspace:GetDescendants()) do
+        if obj.Name == "CreatureBlobman" then
+            local seat = obj:FindFirstChild("VehicleSeat")
+            if seat then
+                local weld = seat:FindFirstChild("SeatWeld")
+                if weld then
+                    local part1 = weld.Part1
+                    if part1 and part1:IsDescendantOf(LocalPlayer.Character) then
+                        return obj
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Get all players except local
+local function GetAllPlayers()
+    local list = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            table.insert(list, player)
+        end
+    end
+    return list
+end
+
+-- Get player names
+local function GetPlayerNames()
+    local names = {}
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            table.insert(names, player.Name)
+        end
+    end
+    return names
+end
+
+-- Spawn Blobman
+local function SpawnBlobman()
+    local hrp = GetLocalHRP()
+    if not hrp then return nil end
+    
+    local spawnPos = hrp.CFrame * CFrame.new(0, 0, -8)
+    local toyMenu = ReplicatedStorage:FindFirstChild("MenuToys")
+    
+    if toyMenu then
+        pcall(function()
+            toyMenu.SpawnToyRemoteFunction:InvokeServer("CreatureBlobman", spawnPos, Vector3.new(0, 27.4, 0))
+        end)
+    end
+    
+    -- Wait for blobman to spawn and sit
+    for i = 1, 30 do
+        task.wait(0.1)
+        local spawned = Workspace:FindFirstChild(LocalPlayer.Name .. "SpawnedInToys")
+        if spawned then
+            local blobman = spawned:FindFirstChild("CreatureBlobman")
+            if blobman then
+                local seat = blobman:FindFirstChild("VehicleSeat")
+                if seat then
+                    local humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                    if humanoid then
+                        seat:Sit(humanoid)
+                        task.wait(0.2)
+                        if humanoid.SeatPart == seat then
+                            return blobman
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Teleport to target
+local function TeleportToTarget(targetName)
+    local target = Players:FindFirstChild(targetName)
+    if target and target.Character then
+        local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+        local localHRP = GetLocalHRP()
+        if targetHRP and localHRP then
+            localHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 2.5)
+            return true
+        end
+    end
+    return false
+end
+
+-- Kill target (simple)
+local function KillTarget(targetName)
+    local target = Players:FindFirstChild(targetName)
+    if target and target.Character then
+        local humanoid = target.Character:FindFirstChild("Humanoid")
+        if humanoid then
+            humanoid.Health = 0
+            return true
+        end
+    end
+    return false
+end
+
+-- Grab target with Blobman
+local function GrabTarget(targetName)
+    local blobman = GetCurrentBlobman()
+    if not blobman or r71 then return end
+    
+    local target = Players:FindFirstChild(targetName)
+    if not target or not target.Character then return end
+    
+    local script = blobman:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if not script then return end
+    
+    local grabEvent = script:FindFirstChild("CreatureGrab")
+    local releaseEvent = script:FindFirstChild("CreatureRelease")
+    local detector = blobman:FindFirstChild("LeftDetector")
+    local weld = detector and detector:FindFirstChild("LeftWeld")
+    local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    
+    if not (grabEvent and releaseEvent and detector and weld and targetHRP) then
+        return
+    end
+    
+    r71 = true
+    TeleportToTarget(targetName)
+    task.wait(0.1)
+    
+    task.spawn(function()
+        while r71 do
+            if not target.Character or not targetHRP.Parent then
+                break
+            else
+                grabEvent:FireServer(detector, targetHRP, weld)
+                RunService.Heartbeat:Wait()
+                releaseEvent:FireServer(weld, targetHRP)
+                RunService.Heartbeat:Wait()
+            end
+        end
+        r71 = false
+    end)
+end
+
+-- Quick kill with Blobman
+local function QuickKill(targetName)
+    local blobman = GetCurrentBlobman()
+    if not blobman then return end
+    
+    local script = blobman:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if not script then return end
+    
+    local grabEvent = script:FindFirstChild("CreatureGrab")
+    local releaseEvent = script:FindFirstChild("CreatureRelease")
+    local detector = blobman:FindFirstChild("LeftDetector")
+    local weld = detector and detector:FindFirstChild("LeftWeld")
+    local target = Players:FindFirstChild(targetName)
+    
+    if not (grabEvent and releaseEvent and detector and weld and target and target.Character) then
+        return
+    end
+    
+    local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    local localHRP = GetLocalHRP()
+    
+    if not targetHRP or not localHRP then return end
+    
+    TeleportToTarget(targetName)
+    task.wait(0.18)
+    KillTarget(targetName)
+    
+    for i = 1, 4 do
+        grabEvent:FireServer(detector, targetHRP, weld)
+        RunService.Heartbeat:Wait()
+        releaseEvent:FireServer(weld, targetHRP)
+        RunService.Heartbeat:Wait()
+    end
+    
+    localHRP.CFrame = targetHRP.CFrame
+end
+
+-- Rapid punch with Blobman
+local function RapidPunch(blobman, target, count)
+    if not blobman or not target or not target.Character then return end
+    
+    local script = blobman:FindFirstChild("BlobmanSeatAndOwnerScript")
+    if not script then return end
+    
+    local grabEvent = script:FindFirstChild("CreatureGrab")
+    if not grabEvent then return end
+    
+    local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    if not targetHRP then return end
+    
+    for i = 1, count do
+        pcall(function()
+            grabEvent:FireServer(blobman.LeftDetector, targetHRP, blobman.LeftDetector.LeftWeld)
+            grabEvent:FireServer(blobman.RightDetector, targetHRP, blobman.RightDetector.RightWeld)
+        end)
+        task.wait(0.02)
+    end
+end
+
+-- Set network ownership
+local function SetNetworkOwner(part)
+    if not part then return end
+    pcall(function()
+        local grabEvents = ReplicatedStorage:FindFirstChild("GrabEvents")
+        if grabEvents and grabEvents:FindFirstChild("SetNetworkOwner") then
+            grabEvents.SetNetworkOwner:FireServer(part, part.CFrame)
+        end
+    end)
+end
+
+-- Destroy grab line
+local function DestroyGrabLine(part)
+    if not part then return false end
+    local grabEvents = ReplicatedStorage:FindFirstChild("GrabEvents")
+    if not grabEvents then return false end
+    
+    pcall(function()
+        if grabEvents:FindFirstChild("SetNetworkOwner") then
+            grabEvents.SetNetworkOwner:FireServer(part, CFrame.new(part.Position))
+        end
+        if grabEvents:FindFirstChild("DestroyGrabLine") then
+            grabEvents.DestroyGrabLine:FireServer(part)
+        end
+    end)
+    return true
+end
+
+-- Anchor all parts
+local function AnchorAll(part)
+    if not part then return end
+    for _, child in ipairs(part:GetDescendants()) do
+        if child:IsA("BasePart") then
+            pcall(function()
+                child.Anchored = true
+            end)
+        end
+    end
+end
+
+-- Unanchor all parts
+local function UnanchorAll(part)
+    if not part then return end
+    for _, child in ipairs(part:GetDescendants()) do
+        if child:IsA("BasePart") then
+            pcall(function()
+                child.Anchored = false
+            end)
+        end
+    end
+end
+
+-- Generate circle positions
+local function GenerateCircle(center, radius, count)
+    local positions = {}
+    if count == 0 then return positions end
+    
+    for i = 1, count do
+        local angle = (i - 1) * math.pi * 2 / count
+        table.insert(positions, {
+            x = center.X + radius * math.cos(angle),
+            z = center.Z + radius * math.sin(angle)
+        })
+    end
+    return positions
+end
+
+-- Generate double circle positions
+local function GenerateDoubleCircle(center, innerRadius, outerRadius, count)
+    local positions = {}
+    if count == 0 then return positions end
+    
+    local half = math.floor(count / 2)
+    local angleStep = math.pi * 2 / math.max(half, 1)
+    
+    for i = 1, half do
+        local angle = (i - 1) * angleStep
+        table.insert(positions, {
+            x = center.X + innerRadius * math.cos(angle),
+            z = center.Z + innerRadius * math.sin(angle)
+        })
+    end
+    
+    for i = 1, count - half do
+        local angle = (i - 1) * math.pi * 2 / math.max(count - half, 1) + math.pi / (count - half)
+        table.insert(positions, {
+            x = center.X + outerRadius * math.cos(angle),
+            z = center.Z + outerRadius * math.sin(angle)
+        })
+    end
+    return positions
+end
+
+-- Generate spiral positions
+local function GenerateSpiral(center, innerRadius, outerRadius, count)
+    local positions = {}
+    if count == 0 then return positions end
+    
+    for i = 1, count do
+        local radius = innerRadius + (outerRadius - innerRadius) * (i - 1) / (count - 1)
+        local angle = (i - 1) * math.pi * 2 / count * 3
+        table.insert(positions, {
+            x = center.X + radius * math.cos(angle),
+            z = center.Z + radius * math.sin(angle)
+        })
+    end
+    return positions
+end
+
+-- Move players to positions
+local function MovePlayersToPositions(players, positions, height)
+    for i, player in ipairs(players) do
+        if player.Character and positions[i] then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                hrp.CFrame = CFrame.new(positions[i].x, height, positions[i].z)
+            end
+        end
+    end
+end
+
+-- ============================================
+-- BLOBMAN ATTACK FUNCTIONS
+-- ============================================
+
+-- Kick All function
+local function KickAll()
+    local players = GetAllPlayers()
+    if #players == 0 then
+        return
+    end
+    
+    r101 = true
+    
+    local blobman = SpawnBlobman()
+    if not blobman then
+        r101 = false
+        return
+    end
+    
+    task.wait(0.3)
+    local localHRP = GetLocalHRP()
+    if not localHRP then
+        r101 = false
+        return
+    end
+    
+    -- Teleport and punch each player
+    for _, player in ipairs(players) do
+        if player.Character then
+            local targetHRP = player.Character:FindFirstChild("HumanoidRootPart")
+            if targetHRP then
+                SetNetworkOwner(targetHRP)
+                RapidPunch(blobman, player, 3)
+            end
+        end
+    end
+    
+    -- Move to center
+    localHRP.CFrame = CFrame.new(0, r110, 0)
+    task.wait(0.1)
+    
+    AnchorAll(blobman)
+    task.wait(0.1)
+    
+    -- Position players based on selected shape
+    local positions
+    local center = localHRP.Position
+    local height = r108 + 10
+    
+    if r103 == "circle" then
+        positions = GenerateCircle(center, r104, #players)
+        MovePlayersToPositions(players, positions, height)
+    elseif r103 == "double" then
+        positions = GenerateDoubleCircle(center, r105, r106, #players)
+        MovePlayersToPositions(players, positions, height)
+    elseif r103 == "spiral" then
+        positions = GenerateSpiral(center, r107, r109, #players)
+        MovePlayersToPositions(players, positions, height)
+    end
+    
+    task.wait(0.1)
+    
+    -- Destroy grab lines
+    for _, player in ipairs(players) do
+        if player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                DestroyGrabLine(hrp)
+            end
+        end
+    end
+    
+    task.wait(0.3)
+    
+    -- Punch all again
+    for _, player in ipairs(players) do
+        RapidPunch(blobman, player, 3)
+    end
+    
+    task.wait(0.1)
+    UnanchorAll(blobman)
+    
+    r101 = false
+end
+
+-- Blobman kill player auto toggle
+local function ToggleBlobmanKill(enabled)
+    r90 = enabled
+    if enabled then
+        task.spawn(function()
+            while r90 do
+                local target = Players:FindFirstChild(r70)
+                if target and target.Character then
+                    local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+                    local targetHumanoid = target.Character:FindFirstChild("Humanoid")
+                    
+                    if targetHRP and targetHumanoid and targetHumanoid.Health > 0 then
+                        local localHRP = GetLocalHRP()
+                        if localHRP then
+                            localHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 2.5)
+                        end
+                        
+                        task.wait(0.05)
+                        
+                        local blobman = GetCurrentBlobman()
+                        if blobman then
+                            local script = blobman:FindFirstChild("BlobmanSeatAndOwnerScript")
+                            if script then
+                                local grab = script:FindFirstChild("CreatureGrab")
+                                local release = script:FindFirstChild("CreatureRelease")
+                                local detector = blobman:FindFirstChild("LeftDetector")
+                                local weld = detector and detector:FindFirstChild("LeftWeld")
+                                
+                                if grab and release and detector and weld then
+                                    for i = 1, 150 do
+                                        grab:FireServer(detector, targetHRP, weld)
+                                        release:FireServer(weld, targetHRP)
+                                    end
+                                end
+                            end
+                        end
+                        
+                        targetHumanoid.Health = 0
+                        task.wait(0.5)
+                    end
+                else
+                    if not target then
+                        r90 = false
+                        break
+                    end
+                end
+            end
+        end)
+    end
+end
+
+-- All kill loop
+local function ToggleAllKillLoop(enabled)
+    r92 = enabled
+    if enabled then
+        task.spawn(function()
+            while r92 do
+                local blobman = GetCurrentBlobman()
+                if not blobman then
+                    r92 = false
+                    break
+                end
+                
+                local script = blobman:FindFirstChild("BlobmanSeatAndOwnerScript")
+                if script then
+                    local grab = script:FindFirstChild("CreatureGrab")
+                    local release = script:FindFirstChild("CreatureRelease")
+                    local detector = blobman:FindFirstChild("LeftDetector")
+                    local weld = detector and detector:FindFirstChild("LeftWeld")
+                    
+                    if grab and release and detector and weld then
+                        for _, player in ipairs(Players:GetPlayers()) do
+                            if not r92 then break end
+                            
+                            if player ~= LocalPlayer and player.Character then
+                                local targetHRP = player.Character:FindFirstChild("HumanoidRootPart")
+                                local targetHumanoid = player.Character:FindFirstChildOfClass("Humanoid")
+                                
+                                if targetHRP and targetHumanoid and targetHumanoid.Health > 0 then
+                                    targetHumanoid.BreakJointsOnDeath = false
+                                    
+                                    local localHRP = GetLocalHRP()
+                                    if localHRP then
+                                        localHRP.CFrame = targetHRP.CFrame * CFrame.new(0, 0, 3)
+                                    end
+                                    
+                                    task.wait(0.05)
+                                    
+                                    for i = 1, 100 do
+                                        grab:FireServer(detector, targetHRP, weld)
+                                        release:FireServer(weld, targetHRP)
+                                        if i % 25 == 0 then
+                                            task.wait()
+                                        end
+                                    end
+                                    
+                                    targetHumanoid.Health = 0
+                                    targetHumanoid:ChangeState(Enum.HumanoidStateType.Dead)
+                                    release:FireServer(weld, targetHRP)
+                                    
+                                    task.delay(3, function()
+                                        local char = player.Character
+                                        if char and char.Parent then
+                                            for _, part in pairs(char:GetDescendants()) do
+                                                if part:IsA("BasePart") then
+                                                    part:Destroy()
+                                                end
+                                            end
+                                        end
+                                    end)
+                                    
+                                    task.wait(0.15)
+                                end
+                            end
+                        end
+                    end
+                end
+                task.wait(0.5)
+            end
+        end)
+    end
+end
+
+-- Kill Tornado function
+local function ToggleKillTornado(enabled)
+    r97 = enabled
+    
+    if enabled then
+        tornadoPart = Instance.new("Part")
+        tornadoPart.Shape = Enum.PartType.Ball
+        tornadoPart.Size = Vector3.new(6, 6, 6)
+        tornadoPart.Material = Enum.Material.Neon
+        tornadoPart.BrickColor = BrickColor.new("Deep orange")
+        tornadoPart.CanCollide = false
+        tornadoPart.Anchored = true
+        tornadoPart.Parent = Workspace
+        
+        task.spawn(function()
+            while r97 do
+                local localHRP = GetLocalHRP()
+                if localHRP then
+                    local angle = os.clock() * 2
+                    tornadoPart.CFrame = localHRP.CFrame * CFrame.new(
+                        Vector3.new(math.cos(angle) * 6, 6, math.sin(angle) * 6)
+                    )
+                    
+                    for _, player in ipairs(Players:GetPlayers()) do
+                        if player ~= LocalPlayer and player.Character then
+                            local playerHRP = player.Character:FindFirstChild("HumanoidRootPart")
+                            if playerHRP and (tornadoPart.Position - playerHRP.Position).Magnitude < 8 then
+                                local humanoid = player.Character:FindFirstChild("Humanoid")
+                                if humanoid and humanoid.Health > 0 then
+                                    humanoid.BreakJointsOnDeath = false
+                                    humanoid.Health = 0
+                                    humanoid:ChangeState(Enum.HumanoidStateType.Dead)
+                                end
+                            end
+                        end
+                    end
+                end
+                task.wait()
+            end
+            if tornadoPart then 
+                tornadoPart:Destroy() 
+                tornadoPart = nil
+            end
+        end)
+    else
+        if tornadoPart then
+            tornadoPart:Destroy()
+            tornadoPart = nil
+        end
+    end
+end
+
+-- BlackHole detection
+local function DetectBlackHole()
+    local function checkPart(part)
+        if part.Name == "BlackHoleKick" and not r100[part] then
+            r99 = r99 + 1
+            r100[part] = true
+        end
+    end
+    
+    for _, child in pairs(Workspace:GetChildren()) do
+        checkPart(child)
+    end
+    
+    Workspace.ChildAdded:Connect(checkPart)
+end
+
+-- ============================================
+-- RAYFIELD UI SETUP
+-- ============================================
+
+local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "Blobman Hub",
+    LoadingTitle = "Blobman Script",
+    LoadingSubtitle = "by suu_2772",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "BlobmanHub",
+        FileName = "Blobman_Settings"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "",
+        RememberJoins = true
+    },
+    KeySystem = false,
+    KeySettings = {
+        Title = "Blobman Hub",
+        Subtitle = "Key System",
+        Note = "No key required!",
+        FileName = "Key",
+        SaveKey = false,
+        GrabKeyFromSite = false,
+        Key = {"Hello"}
+    }
+})
+
+-- ============================================
+-- MAIN TAB
+-- ============================================
+
+local MainTab = Window:CreateTab("Main", 4483362458)
+
+-- Spawn Section
+local SpawnSection = MainTab:CreateSection("Spawn Blobman")
+
+MainTab:CreateButton({
+    Name = "Spawn Blobman",
+    Callback = function()
+        local blobman = SpawnBlobman()
+        if blobman then
+            Rayfield:Notify({
+                Title = "Success!",
+                Content = "Blobman spawned!",
+                Duration = 2.5,
+                Image = 4483362458
+            })
+        else
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Failed to spawn Blobman",
+                Duration = 2.5,
+                Image = 4483362458
+            })
+        end
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Respawn Blobman",
+    Callback = function()
+        -- Destroy existing blobman
+        local blobman = GetCurrentBlobman()
+        if blobman then
+            blobman:Destroy()
+        end
+        task.wait(0.5)
+        SpawnBlobman()
+        Rayfield:Notify({
+            Title = "Respawned",
+            Content = "Blobman respawned!",
+            Duration = 2.5,
+            Image = 4483362458
+        })
+    end
+})
+
+-- Target Selection Section
+local TargetSection = MainTab:CreateSection("Target Selection")
+
+local targetDropdown = MainTab:CreateDropdown({
+    Name = "Select Target",
+    Options = GetPlayerNames(),
+    CurrentOption = "",
+    Flag = "TargetDropdown",
+    Callback = function(option)
+        r70 = option
+        r102 = Players:FindFirstChild(option)
+        if r102 then
+            Rayfield:Notify({
+                Title = "Target Set",
+                Content = "Target: " .. option,
+                Duration = 2,
+                Image = 4483362458
+            })
+        end
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Refresh Player List",
+    Callback = function()
+        targetDropdown:Refresh(GetPlayerNames())
+        Rayfield:Notify({
+            Title = "Refreshed",
+            Content = "Player list updated",
+            Duration = 1.5,
+            Image = 4483362458
+        })
+    end
+})
+
+-- Commands Section
+local CommandsSection = MainTab:CreateSection("Commands")
+
+MainTab:CreateButton({
+    Name = "Teleport to Target",
+    Callback = function()
+        if r70 == "" then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Select a target first!",
+                Duration = 2,
+                Image = 4483362458
+            })
+            return
+        end
+        if TeleportToTarget(r70) then
+            Rayfield:Notify({
+                Title = "Teleported",
+                Content = "To: " .. r70,
+                Duration = 2,
+                Image = 4483362458
+            })
+        else
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Failed to teleport",
+                Duration = 2,
+                Image = 4483362458
+            })
+        end
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Kill Target",
+    Callback = function()
+        if r70 == "" then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Select a target first!",
+                Duration = 2,
+                Image = 4483362458
+            })
+            return
+        end
+        if KillTarget(r70) then
+            Rayfield:Notify({
+                Title = "Killed",
+                Content = "Target: " .. r70,
+                Duration = 2,
+                Image = 4483362458
+            })
+        end
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Quick Kill Combo",
+    Callback = function()
+        if r70 == "" then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Select a target first!",
+                Duration = 2,
+                Image = 4483362458
+            })
+            return
+        end
+        QuickKill(r70)
+        Rayfield:Notify({
+            Title = "Quick Kill",
+            Content = "Performed on: " .. r70,
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Start Grab Loop",
+    Callback = function()
+        if r70 == "" then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Select a target first!",
+                Duration = 2,
+                Image = 4483362458
+            })
+            return
+        end
+        GrabTarget(r70)
+        Rayfield:Notify({
+            Title = "Grab Loop",
+            Content = "Started on: " .. r70,
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+MainTab:CreateButton({
+    Name = "Stop Grab Loop",
+    Callback = function()
+        r71 = false
+        Rayfield:Notify({
+            Title = "Stopped",
+            Content = "Grab loop stopped",
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+-- ============================================
+-- KILL ALL TAB
+-- ============================================
+
+local KillAllTab = Window:CreateTab("Kill All", 4483362458)
+
+local KASection = KillAllTab:CreateSection("Kick All Settings")
+
+-- Shape selection dropdown
+KillAllTab:CreateDropdown({
+    Name = "Kick Shape",
+    Options = {"Circle (Single)", "Double Circle", "Spiral"},
+    CurrentOption = "Circle (Single)",
+    Flag = "ShapeDropdown",
+    Callback = function(option)
+        if option == "Circle (Single)" then
+            r103 = "circle"
+        elseif option == "Double Circle" then
+            r103 = "double"
+        elseif option == "Spiral" then
+            r103 = "spiral"
+        end
+    end
+})
+
+KillAllTab:CreateSlider({
+    Name = "Circle Radius",
+    Range = {5, 100},
+    Increment = 1,
+    Suffix = " studs",
+    CurrentValue = r104,
+    Flag = "CircleRadius",
+    Callback = function(value)
+        r104 = value
+    end
+})
+
+KillAllTab:CreateSlider({
+    Name = "Height",
+    Range = {10, 300},
+    Increment = 1,
+    Suffix = " studs",
+    CurrentValue = r108,
+    Flag = "KickHeight",
+    Callback = function(value)
+        r108 = value
+    end
+})
+
+KillAllTab:CreateButton({
+    Name = "🔴 KICK ALL PLAYERS",
+    Callback = function()
+        if #GetAllPlayers() == 0 then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "No other players found!",
+                Duration = 2.5,
+                Image = 4483362458
+            })
+            return
+        end
+        Rayfield:Notify({
+            Title = "Kick All",
+            Content = "Kicking " .. #GetAllPlayers() .. " players...",
+            Duration = 3,
+            Image = 4483362458
+        })
+        KickAll()
+        Rayfield:Notify({
+            Title = "Complete",
+            Content = "All players kicked!",
+            Duration = 3,
+            Image = 4483362458
+        })
+    end
+})
+
+KillAllTab:CreateToggle({
+    Name = "Blobman Kill Player (Auto)",
+    CurrentValue = false,
+    Flag = "BlobmanKillToggle",
+    Callback = function(value)
+        if value and r70 == "" then
+            Rayfield:Notify({
+                Title = "Error",
+                Content = "Select a target first!",
+                Duration = 2.5,
+                Image = 4483362458
+            })
+            return
+        end
+        ToggleBlobmanKill(value)
+        Rayfield:Notify({
+            Title = "Blobman Kill",
+            Content = value and "ON" or "OFF",
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+KillAllTab:CreateToggle({
+    Name = "All Kill Loop",
+    CurrentValue = false,
+    Flag = "AllKillLoop",
+    Callback = function(value)
+        ToggleAllKillLoop(value)
+        Rayfield:Notify({
+            Title = "All Kill Loop",
+            Content = value and "ON" or "OFF",
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+-- ============================================
+-- TORNADO TAB
+-- ============================================
+
+local TornadoTab = Window:CreateTab("Tornado", 4483362458)
+
+local TornadoSection = TornadoTab:CreateSection("Kill Tornado")
+
+TornadoTab:CreateToggle({
+    Name = "🌪️ Kill Tornado",
+    CurrentValue = false,
+    Flag = "KillTornadoToggle",
+    Callback = function(value)
+        ToggleKillTornado(value)
+        Rayfield:Notify({
+            Title = "Kill Tornado",
+            Content = value and "ACTIVATED" or "DEACTIVATED",
+            Duration = 2.5,
+            Image = 4483362458
+        })
+    end
+})
+
+TornadoTab:CreateParagraph({
+    Title = "Info",
+    Content = "Creates a tornado around you that instantly kills any player within 8 studs. Uses a Neon orange ball that follows you."
+})
+
+-- ============================================
+-- INFO TAB
+-- ============================================
+
+local InfoTab = Window:CreateTab("Info", 4483362458)
+
+InfoTab:CreateParagraph({
+    Title = "Blobman Hub",
+    Content = "Script for exploiting Blobman mechanics in-game.\n\nFeatures:\n- Spawn Blobman\n- Target specific players\n- Kill, teleport, grab\n- Kick all players\n- Kill tornado\n- Auto kill loops\n\nMade by suu_2772"
+})
+
+InfoTab:CreateButton({
+    Name = "Detect BlackHoles",
+    Callback = function()
+        DetectBlackHole()
+        Rayfield:Notify({
+            Title = "BlackHole Detection",
+            Content = "Found: " .. r99 .. " black holes",
+            Duration = 3,
+            Image = 4483362458
+        })
+    end
+})
+
+InfoTab:CreateButton({
+    Name = "Reset BlackHole Counter",
+    Callback = function()
+        r99 = 0
+        r100 = {}
+        Rayfield:Notify({
+            Title = "Reset",
+            Content = "BlackHole counter reset",
+            Duration = 2,
+            Image = 4483362458
+        })
+    end
+})
+
+-- ============================================
+-- LOADING COMPLETE
+-- ============================================
+
+print("Blobman Hub loaded successfully!")
+Rayfield:Notify({
+    Title = "Blobman Hub",
+    Content = "Loaded successfully!",
+    Duration = 3,
+    Image = 4483362458
+})
